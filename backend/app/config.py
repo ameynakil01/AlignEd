@@ -28,7 +28,8 @@ class Settings(BaseSettings):
     GEMINI_MODEL: str = "gemini-3.8-flash"
     FALLBACK_GEMINI_MODEL: str = "gemini-1.5-flash"
     EMBEDDING_MODEL_NAME: str = "all-MiniLM-L6-v2"
-    USE_LOCAL_EMBEDDINGS: bool = os.getenv("USE_LOCAL_EMBEDDINGS", "true").lower() in ("1", "true", "yes")
+    _default_local_embeddings: str = "false" if os.getenv("RENDER") else "true"
+    USE_LOCAL_EMBEDDINGS: bool = os.getenv("USE_LOCAL_EMBEDDINGS", _default_local_embeddings).lower() in ("1", "true", "yes")
     SPACY_MODEL_NAME: str = "en_core_web_sm"
     
     # Gap Engine settings
