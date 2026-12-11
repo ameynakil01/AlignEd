@@ -25,6 +25,16 @@
     background-color: rgba(3, 7, 18, 0.8);
     backdrop-filter: blur(6px);
   }
+
+  /* Keep dark theme styling if browser autofill is triggered */
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus {
+    -webkit-box-shadow: 0 0 0 1000px #020617 inset;
+    -webkit-text-fill-color: #f1f5f9;
+    caret-color: #f1f5f9;
+    transition: background-color 5000s ease-in-out 0s;
+  }
 }
 
 /* Custom scrollbars */

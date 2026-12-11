@@ -97,6 +97,9 @@ def _persist_generated_roadmap(
     roadmap_resp: RoadmapResponse
 ) -> UserRoadmap:
     """Helper to store generated roadmap and milestone records into database for persistent multi-tenant tracking."""
+    # Lock user's preferred target role in profile
+    user.target_role = role_id
+
     # Archive/remove previous active roadmap for this user and role if exists
     existing = db.query(UserRoadmap).filter(UserRoadmap.user_id == user.id, UserRoadmap.role_id == role_id).first()
     if existing:
@@ -137,8 +140,8 @@ def _persist_generated_roadmap(
             watched_intervals=[],
             unique_watch_seconds=0.0,
             watch_percentage=0.0,
-            video_verified=False,
-            quiz_unlocked=False,
+            video_verified=True,
+            quiz_unlocked=True,
             quiz_passed=False,
             quiz_score=0.0,
             quiz_data=m.micro_quiz.model_dump() if m.micro_quiz else None,
@@ -181,8 +184,13 @@ def register_user(req: UserRegisterRequest, db: Session = Depends(get_db)):
         )
 
     hashed_pwd = hash_password(req.password)
+    display_name = (req.full_name or "").strip()
+    if not display_name:
+        local_part = clean_email.split("@")[0] if "@" in clean_email else "Student"
+        display_name = local_part.replace(".", " ").replace("_", " ").replace("-", " ").title() or "Student"
+
     new_user = User(
-        full_name=req.full_name.strip(),
+        full_name=display_name,
         email=clean_email,
         hashed_password=hashed_pwd,
         target_role=req.target_role or "backend-python-engineer"
@@ -260,7 +268,7 @@ def get_user_dashboard_state(
     active_roadmap = (
         db.query(UserRoadmap)
         .filter(UserRoadmap.user_id == current_user.id)
-        .order_by(UserRoadmap.created_at.desc())
+        .order_by(UserRoadmap.created_at.desc(), UserRoadmap.id.desc())
         .first()
     )
 
@@ -269,6 +277,7 @@ def get_user_dashboard_state(
             user=_serialize_user(current_user),
             has_active_roadmap=False,
             roadmap=None,
+            gap_analysis=None,
             milestones=[],
             completion_percentage=0.0
         )
@@ -322,22 +331,47 @@ def get_user_dashboard_state(
     total = len(milestones_db)
     completion_pct = round((completed_count / total) * 100.0, 1) if total > 0 else 0.0
 
+    skills_covered = active_roadmap.skills_covered or []
+    skills_missing = active_roadmap.skills_missing or []
+    covered_count = len(skills_covered)
+    missing_count = len(skills_missing)
+    total_skills_count = covered_count + missing_count
+
+    gap_analysis_dict = {
+        "role_id": active_roadmap.role_id,
+        "role_title": active_roadmap.role_name,
+        "match_percentage": active_roadmap.match_score,
+        "covered_count": covered_count,
+        "missing_count": missing_count,
+        "total_count": total_skills_count,
+        "covered_skills": skills_covered,
+        "missing_skills": skills_missing,
+        "summary_message": (
+            f"You satisfy {covered_count} of {total_skills_count} industry benchmark skills "
+            f"({round(active_roadmap.match_score)}% alignment) for {active_roadmap.role_name}."
+        ),
+    }
+
     roadmap_dict = {
         "id": active_roadmap.id,
         "role_id": active_roadmap.role_id,
         "role_name": active_roadmap.role_name,
+        "role_title": active_roadmap.role_name,
+        "total_weeks": total,
         "match_score": active_roadmap.match_score,
-        "skills_covered": active_roadmap.skills_covered,
-        "skills_missing": active_roadmap.skills_missing,
+        "skills_covered": skills_covered,
+        "skills_missing": skills_missing,
         "total_milestones": total,
         "completed_milestones": completed_count,
         "completion_percentage": completion_pct,
+        "milestones": milestone_dicts,
     }
 
     return DashboardStateResponse(
         user=_serialize_user(current_user),
         has_active_roadmap=True,
         roadmap=roadmap_dict,
+        gap_analysis=gap_analysis_dict,
         milestones=milestone_dicts,
         completion_percentage=completion_pct
     )
@@ -559,25 +593,7 @@ def submit_quiz(
 ):
     """
     Evaluates micro-quiz against session answer keys.
-    Anti-Cheat Guard: Rejects attempts with 403 Forbidden if milestone video_verified / quiz_unlocked is False.
     """
-    # If user is authenticated and milestone_id is present, enforce the anti-cheat verification gate
-    if current_user and submission.milestone_id:
-        milestone = (
-            db.query(UserMilestoneProgress)
-            .join(UserRoadmap)
-            .filter(
-                UserMilestoneProgress.milestone_id == submission.milestone_id,
-                UserRoadmap.user_id == current_user.id
-            )
-            .first()
-        )
-        if milestone and not milestone.quiz_unlocked and not milestone.video_verified:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Proof-of-Work Violation: Micro-quiz is locked. You must genuinely watch/read at least 75% of the curated material before submitting."
-            )
-
     try:
         result = QuizGenerator.evaluate_submission(submission)
 
@@ -644,7 +660,7 @@ class MilestoneVerificationRequest(BaseModel):
     milestone_id: str
     quiz_passed: bool
     sandbox_passed: bool
-    video_engagement_completed: bool
+    video_engagement_completed: bool = True
 
 
 @app.post("/api/v1/verify-milestone", tags=["Verification"])
@@ -654,7 +670,7 @@ def verify_milestone(
     db: Session = Depends(get_db)
 ):
     """
-    Validates that all 3 PoW criteria (engagement >= 75%, quiz >= 2/3, sandbox unit tests) are satisfied.
+    Validates that Proof-of-Work criteria (quiz >= 2/3, sandbox unit tests) are satisfied.
     Persists verified state in database and unlocks the subsequent milestone.
     """
     if current_user:
@@ -670,13 +686,10 @@ def verify_milestone(
         if not milestone:
             raise HTTPException(status_code=404, detail=f"Milestone '{req.milestone_id}' not found.")
 
-        # Strict server-side verification: check DB flags or request payload
-        is_video_ok = milestone.video_verified or req.video_engagement_completed
+        # Server-side verification of quiz and sandbox criteria
         is_quiz_ok = milestone.quiz_passed or req.quiz_passed
         is_sandbox_ok = milestone.sandbox_passed or req.sandbox_passed
 
-        if not is_video_ok:
-            raise HTTPException(status_code=400, detail="Curated video or document engagement requirement not met (min 75% unique watch).")
         if not is_quiz_ok:
             raise HTTPException(status_code=400, detail="Micro-quiz Proof-of-Work assessment not passed (requires >= 2/3 correct).")
         if not is_sandbox_ok:
@@ -726,8 +739,6 @@ def verify_milestone(
 
     else:
         # Fallback for unauthenticated guest sessions
-        if not req.video_engagement_completed:
-            raise HTTPException(status_code=400, detail="Curated video or document engagement requirement not met (min 75% watch/read).")
         if not req.quiz_passed:
             raise HTTPException(status_code=400, detail="Micro-quiz Proof-of-Work assessment not passed (requires >= 2/3 correct).")
         if not req.sandbox_passed:

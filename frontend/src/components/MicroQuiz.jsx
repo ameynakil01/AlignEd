@@ -16,7 +16,7 @@ export default function MicroQuiz({ quiz, onQuizComplete, isPassed, isEngagement
 
   // Countdown timer for active question
   useEffect(() => {
-    if (quizResult || !isEngagementComplete) return;
+    if (quizResult) return;
 
     setTimeLeft(60);
     const timer = setInterval(() => {
@@ -31,7 +31,7 @@ export default function MicroQuiz({ quiz, onQuizComplete, isPassed, isEngagement
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [currentIdx, quizResult, isEngagementComplete]);
+  }, [currentIdx, quizResult]);
 
   const handleSelectOption = (optIndex) => {
     if (quizResult) return;
@@ -71,20 +71,6 @@ export default function MicroQuiz({ quiz, onQuizComplete, isPassed, isEngagement
     setQuizResult(null);
     setTimeLeft(60);
   };
-
-  if (!isEngagementComplete) {
-    return (
-      <div className="p-8 text-center rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
-        <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-500/10 text-amber-400 flex items-center justify-center">
-          <Clock className="w-6 h-6" />
-        </div>
-        <h4 className="text-base font-semibold text-white">PoW Micro-Quiz Locked</h4>
-        <p className="text-xs text-slate-400 max-w-md mx-auto">
-          Please complete at least 75% of the Curated Video / Documentation reader before taking this timed scenario assessment.
-        </p>
-      </div>
-    );
-  }
 
   if (totalQuestions === 0) {
     return <div className="p-4 text-xs text-slate-400">No questions available for this quiz.</div>;

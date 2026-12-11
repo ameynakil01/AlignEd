@@ -1,22 +1,15 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import confetti from 'canvas-confetti';
 import {
   Compass,
-  Upload,
-  Sparkles,
   ShieldCheck,
   CheckCircle2,
   X,
-  Play,
   HelpCircle,
   Code2,
   Video,
-  Award,
-  BookOpen,
-  ArrowRight,
-  Layers,
-  ChevronRight,
-  RefreshCw
+  Briefcase,
+  LogOut,
 } from 'lucide-react';
 
 import {
@@ -26,29 +19,42 @@ import {
   verifyMilestone,
 } from './services/api';
 
-import UploadModal from './components/UploadModal';
+import AuthPage from './components/AuthPage';
+import SetupPage from './components/SetupPage';
 import GapDashboard from './components/GapDashboard';
 import RoadmapTimeline from './components/RoadmapTimeline';
 import EmbeddedViewer from './components/EmbeddedViewer';
 import MicroQuiz from './components/MicroQuiz';
 import CodeSandbox from './components/CodeSandbox';
-import AuthModal from './components/AuthModal';
 import { useAuth } from './context/AuthContext';
 
+function normalizeRoute(pathname) {
+  if (pathname === '/setup') return '/setup';
+  if (pathname === '/dashboard') return '/dashboard';
+  if (pathname === '/login') return '/login';
+  return '/';
+}
+
 export default function App() {
-  const { user, token, dashboardState, logout, isAuthenticated } = useAuth();
+  const {
+    user,
+    dashboardState,
+    isLoading: authLoading,
+    logout,
+    refreshDashboardState,
+    isAuthenticated,
+  } = useAuth();
 
+  const [currentPath, setCurrentPath] = useState(() =>
+    normalizeRoute(window.location.pathname)
+  );
   const [roles, setRoles] = useState([]);
-  const [selectedRole, setSelectedRole] = useState('backend-python-engineer');
-  const [studentName, setStudentName] = useState('Alex Rivers');
+  const [isLoadingRoles, setIsLoadingRoles] = useState(false);
 
+  const [selectedRole, setSelectedRole] = useState('');
   const [gapData, setGapData] = useState(null);
   const [roadmap, setRoadmap] = useState(null);
-
-  const [isUploadOpen, setIsUploadOpen] = useState(false);
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isGeneratingRoadmap, setIsGeneratingRoadmap] = useState(false);
-  const [isLoadingInitial, setIsLoadingInitial] = useState(true);
 
   // Active Milestone Drawer/Modal State
   const [activeMilestone, setActiveMilestone] = useState(null);
@@ -59,58 +65,127 @@ export default function App() {
 
   const workspaceDialogRef = useRef(null);
 
-  // Synchronize roadmap and progress when user is logged in
-  useEffect(() => {
-    if (dashboardState?.has_active_roadmap && dashboardState.roadmap) {
-      setRoadmap(dashboardState.roadmap);
-      if (dashboardState.roadmap.role_id) {
-        setSelectedRole(dashboardState.roadmap.role_id);
-      }
-      if (dashboardState.user?.full_name) {
-        setStudentName(dashboardState.user.full_name);
-      }
-      // Populate milestoneProgress map from persistent DB states
-      if (dashboardState.milestones) {
-        const progressMap = {};
-        dashboardState.milestones.forEach((m) => {
-          progressMap[m.milestone_id] = {
-            embed: m.video_verified || m.watch_percentage >= 75,
-            quiz: m.quiz_passed,
-            sandbox: m.sandbox_passed,
-          };
-        });
-        setMilestoneProgress(progressMap);
+  const navigate = useCallback((path, replace = false) => {
+    const normalized = normalizeRoute(path);
+    if (window.location.pathname !== normalized) {
+      if (replace) {
+        window.history.replaceState({}, '', normalized);
+      } else {
+        window.history.pushState({}, '', normalized);
       }
     }
-  }, [dashboardState]);
+    setCurrentPath(normalized);
+  }, []);
 
-  // Initialize roles and seed with sample student analysis
+  // Sync browser back/forward navigation
   useEffect(() => {
-    async function loadData() {
+    const handlePopState = () => {
+      setCurrentPath(normalizeRoute(window.location.pathname));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const hasCompletedSetup = Boolean(
+    dashboardState?.has_active_roadmap &&
+      dashboardState?.roadmap &&
+      Array.isArray(dashboardState.roadmap.milestones) &&
+      dashboardState.roadmap.milestones.length > 0
+  );
+
+  // Strict Route & State Guards
+  useEffect(() => {
+    if (authLoading) return;
+
+    if (!isAuthenticated) {
+      if (currentPath !== '/login') {
+        navigate('/login', true);
+      }
+      return;
+    }
+
+    if (!hasCompletedSetup) {
+      if (currentPath !== '/setup') {
+        navigate('/setup', true);
+      }
+      return;
+    }
+
+    if (currentPath !== '/dashboard') {
+      navigate('/dashboard', true);
+    }
+  }, [authLoading, isAuthenticated, hasCompletedSetup, currentPath, navigate]);
+
+  // Fetch roles ONLY when authenticated
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setRoles([]);
+      return;
+    }
+    let cancelled = false;
+    async function loadRoles() {
+      setIsLoadingRoles(true);
       try {
         const fetchedRoles = await fetchRoles();
-        setRoles(fetchedRoles);
-
-        if (!dashboardState?.has_active_roadmap && fetchedRoles.length > 0) {
-          const defaultRoleId = 'backend-python-engineer';
-          setSelectedRole(defaultRoleId);
-
-          // Seed default sample skills for immediate rich demonstration
-          const defaultSkills = ['Python', 'SQL', 'Git', 'HTML5/CSS3'];
-          const initialGap = await analyzeGap(defaultRoleId, defaultSkills);
-          setGapData(initialGap);
-
-          const initialRoadmap = await generateRoadmap(defaultRoleId, defaultSkills, studentName || 'Alex Rivers');
-          setRoadmap(initialRoadmap);
+        if (!cancelled) {
+          setRoles(fetchedRoles);
         }
       } catch (err) {
-        console.error('Initial data load error:', err);
+        console.error('Error fetching roles:', err);
       } finally {
-        setIsLoadingInitial(false);
+        if (!cancelled) {
+          setIsLoadingRoles(false);
+        }
       }
     }
-    loadData();
-  }, [dashboardState]);
+    loadRoles();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated]);
+
+  // Synchronize saved user roadmap, gap analysis, and progress from backend state
+  useEffect(() => {
+    if (!isAuthenticated || !dashboardState?.has_active_roadmap || !dashboardState.roadmap) {
+      return;
+    }
+
+    const savedRoadmap = dashboardState.roadmap;
+    setRoadmap(savedRoadmap);
+    if (savedRoadmap.role_id) {
+      setSelectedRole(savedRoadmap.role_id);
+    }
+
+    if (dashboardState.gap_analysis) {
+      setGapData(dashboardState.gap_analysis);
+    } else {
+      const covered = savedRoadmap.skills_covered || [];
+      const missing = savedRoadmap.skills_missing || [];
+      const totalSkills = covered.length + missing.length;
+      setGapData({
+        role_id: savedRoadmap.role_id,
+        role_title: savedRoadmap.role_title || savedRoadmap.role_name,
+        match_percentage: savedRoadmap.match_score ?? 0,
+        covered_count: covered.length,
+        missing_count: missing.length,
+        total_count: totalSkills,
+        covered_skills: covered,
+        missing_skills: missing,
+        summary_message: `You satisfy ${covered.length} of ${totalSkills} benchmark skills (${Math.round(savedRoadmap.match_score ?? 0)}% alignment).`,
+      });
+    }
+
+    const sourceMilestones = dashboardState.milestones || savedRoadmap.milestones || [];
+    const progressMap = {};
+    sourceMilestones.forEach((m) => {
+      progressMap[m.milestone_id] = {
+        embed: m.status === 'verified_green' || m.video_verified || (m.watch_percentage ?? 0) >= 75,
+        quiz: m.status === 'verified_green' || Boolean(m.quiz_passed),
+        sandbox: m.status === 'verified_green' || Boolean(m.sandbox_passed),
+      };
+    });
+    setMilestoneProgress(progressMap);
+  }, [isAuthenticated, dashboardState]);
 
   // Modern Web Guidance: Native <dialog> lifecycle and light dismiss for workspace modal
   useEffect(() => {
@@ -144,33 +219,43 @@ export default function App() {
     return () => dialog.removeEventListener('click', handleBackdropClick);
   }, [activeMilestone]);
 
-  // Handle new analysis from UploadModal
-  const handleAnalysisComplete = async ({ roleId, studentName: name, extractedSkills }) => {
-    setStudentName(name);
+  // Page 2 Setup submission: analyze gap, persist roadmap & lock Preferred Role, move to Page 3
+  const handleSetupComplete = async ({ roleId, extractedSkills }) => {
     setSelectedRole(roleId);
-
+    setIsGeneratingRoadmap(true);
     try {
       const gap = await analyzeGap(roleId, extractedSkills);
       setGapData(gap);
 
-      setIsGeneratingRoadmap(true);
-      const rm = await generateRoadmap(roleId, extractedSkills, name);
+      const rm = await generateRoadmap(
+        roleId,
+        extractedSkills,
+        user?.full_name || 'Student'
+      );
       setRoadmap(rm);
-    } catch (err) {
-      console.error('Gap analysis error:', err);
+
+      await refreshDashboardState();
+      navigate('/dashboard', true);
     } finally {
       setIsGeneratingRoadmap(false);
     }
   };
 
-  // Trigger manual roadmap regeneration
+  // Trigger manual roadmap regeneration locked strictly to user's fixed Target Role
   const handleRegenerateRoadmap = async () => {
-    if (!gapData) return;
+    if (!gapData || !selectedRole) return;
     setIsGeneratingRoadmap(true);
     try {
-      const coveredNames = gapData.covered_skills.map((s) => s.skill_name);
-      const rm = await generateRoadmap(selectedRole, coveredNames, studentName);
+      const coveredNames = (gapData.covered_skills || []).map(
+        (s) => s.matched_with || s.skill_name
+      );
+      const rm = await generateRoadmap(
+        selectedRole,
+        coveredNames,
+        user?.full_name || 'Student'
+      );
       setRoadmap(rm);
+      await refreshDashboardState();
     } catch (err) {
       console.error('Roadmap regeneration error:', err);
     } finally {
@@ -178,23 +263,15 @@ export default function App() {
     }
   };
 
-  // Switch role directly from header dropdown
-  const handleRoleChange = async (newRoleId) => {
-    setSelectedRole(newRoleId);
-    if (!gapData) return;
-    try {
-      const coveredNames = gapData.covered_skills.map((s) => s.skill_name);
-      const gap = await analyzeGap(newRoleId, coveredNames);
-      setGapData(gap);
-
-      setIsGeneratingRoadmap(true);
-      const rm = await generateRoadmap(newRoleId, coveredNames, studentName);
-      setRoadmap(rm);
-    } catch (err) {
-      console.error('Role switch error:', err);
-    } finally {
-      setIsGeneratingRoadmap(false);
-    }
+  // Logout handler: resets all state and returns cleanly to Page 1 (/login)
+  const handleLogout = () => {
+    setActiveMilestone(null);
+    setGapData(null);
+    setRoadmap(null);
+    setSelectedRole('');
+    setMilestoneProgress({});
+    logout();
+    navigate('/login', true);
   };
 
   // Milestone Progress Gate Handlers
@@ -239,7 +316,7 @@ export default function App() {
   };
 
   const isAllMilestoneCriteriaMet =
-    currentProgress.embed && currentProgress.quiz && currentProgress.sandbox;
+    currentProgress.quiz && currentProgress.sandbox;
 
   // Claim final Proof-of-Work Verification
   const handleClaimVerification = async () => {
@@ -250,27 +327,24 @@ export default function App() {
         activeMilestone.milestone_id,
         currentProgress.quiz,
         currentProgress.sandbox,
-        currentProgress.embed
+        true
       );
 
-      // Confetti celebration
       confetti({
         particleCount: 100,
         spread: 70,
         origin: { y: 0.6 },
       });
 
-      // Update roadmap milestones state: mark current verified and unlock next
       setRoadmap((prev) => {
         if (!prev) return prev;
+        const currentIndex = prev.milestones.findIndex(
+          (item) => item.milestone_id === activeMilestone.milestone_id
+        );
         const updated = prev.milestones.map((m, idx) => {
           if (m.milestone_id === activeMilestone.milestone_id) {
             return { ...m, status: 'verified_green' };
           }
-          // Unlock next milestone if locked
-          const currentIndex = prev.milestones.findIndex(
-            (item) => item.milestone_id === activeMilestone.milestone_id
-          );
           if (idx === currentIndex + 1 && m.status === 'locked') {
             return { ...m, status: 'in_progress' };
           }
@@ -279,19 +353,68 @@ export default function App() {
         return { ...prev, milestones: updated };
       });
 
-      // Close modal
+      await refreshDashboardState();
       setActiveMilestone(null);
     } catch (err) {
       console.error('Milestone verification error:', err);
     }
   };
 
+  // Loading guard: never render protected screens while checking session
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-[#0b0f19] text-slate-100 flex items-center justify-center">
+        <div className="text-center space-y-3">
+          <div className="w-10 h-10 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="text-sm font-medium text-slate-400">Verifying AlignED session...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Page 1: Landing & Authentication (/login)
+  if (!isAuthenticated) {
+    return <AuthPage />;
+  }
+
+  // Page 2: Onboarding & Gap Setup (/setup — Protected Route)
+  if (!hasCompletedSetup) {
+    if (isLoadingRoles && roles.length === 0) {
+      return (
+        <div className="min-h-screen bg-[#0b0f19] text-slate-100 flex items-center justify-center">
+          <div className="text-center space-y-3">
+            <div className="w-10 h-10 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mx-auto" />
+            <p className="text-sm font-medium text-slate-400">Loading Target Role Benchmarks...</p>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <SetupPage
+        user={user}
+        roles={roles}
+        onSetupComplete={handleSetupComplete}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
+  // Page 3: Main Roadmap & Gap Analysis Workspace (/dashboard — Protected Route)
+  const lockedRoleTitle =
+    gapData?.role_title ||
+    roadmap?.role_title ||
+    roadmap?.role_name ||
+    roles.find((r) => r.id === selectedRole)?.title ||
+    selectedRole;
+
   return (
     <div className="min-h-screen bg-[#0b0f19] text-slate-100 flex flex-col selection:bg-indigo-500 selection:text-white">
       {/* Top Navigation Bar */}
       <header className="sticky top-0 z-40 w-full bg-slate-900/80 backdrop-blur-md border-b border-slate-800">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+          {/* Brand */}
+          <div className="flex items-center gap-3 shrink-0">
             <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 text-white flex items-center justify-center shadow-lg shadow-indigo-600/30">
               <Compass className="w-6 h-6 animate-pulse" />
             </div>
@@ -308,108 +431,74 @@ export default function App() {
             </div>
           </div>
 
-          {/* Role Selector, User Auth & Upload Button */}
-          <div className="flex items-center gap-3">
-            <select
-              value={selectedRole}
-              onChange={(e) => handleRoleChange(e.target.value)}
-              className="hidden lg:block px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-xs font-medium text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            >
-              {roles.map((r) => (
-                <option key={r.id} value={r.id}>
-                  Target: {r.title}
-                </option>
-              ))}
-            </select>
+          {/* Read-Only Target Role Badge & Visually Separated Logout */}
+          <div className="flex items-center gap-4">
+            {/* Fixed / Uneditable Target Role Badge */}
+            <div className="hidden md:flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-slate-800/80 border border-slate-700/80 text-xs">
+              <Briefcase className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+              <span className="text-slate-400">Target Role:</span>
+              <span className="font-semibold text-white">{lockedRoleTitle}</span>
+            </div>
 
-            {isAuthenticated ? (
-              <div className="flex items-center gap-2 bg-slate-800/80 border border-slate-700/80 rounded-xl px-2.5 py-1">
-                <div className="w-6 h-6 rounded-lg bg-gradient-to-tr from-indigo-500 to-cyan-400 text-slate-950 flex items-center justify-center font-bold text-xs shadow-sm">
-                  {user?.full_name?.charAt(0) || 'U'}
-                </div>
-                <div className="hidden sm:block text-left text-xs">
-                  <div className="font-semibold text-white leading-tight">{user?.full_name}</div>
-                  <div className="text-[10px] text-slate-400 leading-tight truncate max-w-[110px]">{user?.email}</div>
-                </div>
-                <button
-                  type="button"
-                  onClick={logout}
-                  className="ml-1 px-1.5 py-0.5 rounded text-[10px] text-slate-400 hover:text-red-400 hover:bg-slate-700/50 transition cursor-pointer"
-                  title="Sign Out"
-                >
-                  Logout
-                </button>
+            {/* User Badge */}
+            <div className="hidden sm:flex items-center gap-2 bg-slate-800/60 border border-slate-700/60 rounded-xl px-2.5 py-1">
+              <div className="w-6 h-6 rounded-lg bg-gradient-to-tr from-indigo-500 to-cyan-400 text-slate-950 flex items-center justify-center font-bold text-xs shadow-sm">
+                {user?.full_name?.charAt(0) || user?.email?.charAt(0)?.toUpperCase() || 'U'}
               </div>
-            ) : (
+              <div className="text-left text-xs">
+                <div className="font-semibold text-white leading-tight">{user?.full_name}</div>
+                <div className="text-[10px] text-slate-400 leading-tight truncate max-w-[130px]">
+                  {user?.email}
+                </div>
+              </div>
+            </div>
+
+            {/* Far-Right Visually Separated Logout Button */}
+            <div className="border-l border-slate-800 pl-4">
               <button
                 type="button"
-                onClick={() => setIsAuthModalOpen(true)}
-                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition cursor-pointer"
+                onClick={handleLogout}
+                className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-rose-950/50 border border-slate-700 hover:border-rose-500/50 text-xs font-semibold text-slate-300 hover:text-rose-300 transition flex items-center gap-1.5 cursor-pointer"
+                title="Sign Out"
               >
-                Sign In
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Logout</span>
               </button>
-            )}
-
-            <button
-              onClick={() => setIsUploadOpen(true)}
-              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-md shadow-indigo-600/30 transition flex items-center gap-2 cursor-pointer"
-            >
-              <Upload className="w-4 h-4" />
-              <span>Map Syllabus / Resume</span>
-            </button>
+            </div>
           </div>
         </div>
       </header>
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-        {isLoadingInitial ? (
-          <div className="py-24 text-center space-y-3">
-            <div className="w-10 h-10 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mx-auto" />
-            <p className="text-sm font-medium text-slate-400">Loading AlignED Career Intelligence Engine...</p>
-          </div>
-        ) : (
-          <>
-            {/* Module 1 & 2: Gap Analysis Dashboard */}
-            <GapDashboard
-              gapData={gapData}
-              roleData={roles.find((r) => r.id === selectedRole)}
-              onGenerateRoadmap={handleRegenerateRoadmap}
-              isGeneratingRoadmap={isGeneratingRoadmap}
-              hasRoadmap={Boolean(roadmap)}
-            />
+        {/* Compact Read-Only Target Role Banner on Mobile */}
+        <div className="flex md:hidden items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-xs">
+          <Briefcase className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+          <span className="text-slate-400">Target Role:</span>
+          <span className="font-semibold text-white">{lockedRoleTitle}</span>
+        </div>
 
-            {/* Module 3 & 4: Interactive Roadmap Timeline */}
-            {roadmap && (
-              <RoadmapTimeline
-                roadmap={roadmap}
-                activeMilestoneId={activeMilestone?.milestone_id}
-                onSelectMilestone={(m) => {
-                  setActiveMilestone(m);
-                  setActiveWorkspaceTab('embed');
-                }}
-              />
-            )}
-          </>
+        {/* Module 1 & 2: Gap Analysis Dashboard */}
+        <GapDashboard
+          gapData={gapData}
+          roleData={roles.find((r) => r.id === selectedRole)}
+          onGenerateRoadmap={handleRegenerateRoadmap}
+          isGeneratingRoadmap={isGeneratingRoadmap}
+          hasRoadmap={Boolean(roadmap)}
+        />
+
+        {/* Module 3 & 4: Interactive Roadmap Timeline */}
+        {roadmap && (
+          <RoadmapTimeline
+            roadmap={roadmap}
+            activeMilestoneId={activeMilestone?.milestone_id}
+            onSelectMilestone={(m) => {
+              setActiveMilestone(m);
+              setActiveWorkspaceTab('embed');
+            }}
+          />
         )}
       </main>
-
-      {/* Upload & Syllabus Parser Modal */}
-      <UploadModal
-        isOpen={isUploadOpen}
-        onClose={() => setIsUploadOpen(false)}
-        roles={roles}
-        selectedRole={selectedRole}
-        setSelectedRole={setSelectedRole}
-        onAnalysisComplete={handleAnalysisComplete}
-      />
-
-      {/* User Authentication Modal */}
-      <AuthModal
-        isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
-        roles={roles}
-      />
 
       {/* Milestone Learning & Verification Workspace Modal */}
       <dialog
@@ -430,23 +519,21 @@ export default function App() {
                   <h3 id="workspace-modal-title" className="text-base font-bold text-white">
                     {activeMilestone.title}
                   </h3>
-                  <span className="text-xs text-slate-400">
+                  <p className="text-xs text-slate-400">
                     Target Skill: <strong className="text-indigo-400">{activeMilestone.target_skill}</strong>
-                  </span>
+                  </p>
                 </div>
               </div>
-
               <button
-                type="button"
                 onClick={() => setActiveMilestone(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* 3 Proof-of-Work Verification Gate Tabs */}
-            <div className="flex border-b border-slate-800 bg-slate-950/40 px-6 pt-2">
+            {/* 3-Pillar Workspace Tabs */}
+            <div className="flex border-b border-slate-800 bg-slate-900/50 px-6">
               <button
                 type="button"
                 onClick={() => setActiveWorkspaceTab('embed')}
@@ -457,8 +544,7 @@ export default function App() {
                 }`}
               >
                 <Video className="w-3.5 h-3.5" />
-                <span>1. Curated Embed</span>
-                {currentProgress.embed && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />}
+                <span>1. Curated Learning</span>
               </button>
 
               <button
@@ -494,30 +580,30 @@ export default function App() {
             <div className="p-6 overflow-y-auto flex-1 space-y-6">
               {activeWorkspaceTab === 'embed' && (
                 <EmbeddedViewer
-                  milestoneId={activeMilestone.milestone_id}
+                  key={activeMilestone.milestone_id}
                   curatedEmbed={activeMilestone.curated_embed}
-                  onEngagementComplete={handleEngagementComplete}
-                  isCompleted={currentProgress.embed}
-                  initialWatchProgress={activeMilestone.watch_percentage || 0}
                 />
               )}
 
               {activeWorkspaceTab === 'quiz' && (
                 <MicroQuiz
+                  key={activeMilestone.milestone_id}
                   milestoneId={activeMilestone.milestone_id}
                   quiz={activeMilestone.micro_quiz}
                   onQuizComplete={handleQuizComplete}
                   isPassed={currentProgress.quiz}
-                  isEngagementComplete={currentProgress.embed}
+                  isEngagementComplete={true}
                 />
               )}
 
               {activeWorkspaceTab === 'sandbox' && (
                 <CodeSandbox
+                  key={activeMilestone.milestone_id}
+                  milestoneId={activeMilestone.milestone_id}
                   challenge={activeMilestone.sandbox_challenge}
                   onSandboxComplete={handleSandboxComplete}
                   isCompleted={currentProgress.sandbox}
-                  isEngagementComplete={currentProgress.embed}
+                  isEngagementComplete={true}
                 />
               )}
             </div>
@@ -525,15 +611,6 @@ export default function App() {
             {/* PoW Verification Checklist Footer */}
             <div className="p-4 px-6 border-t border-slate-800 bg-slate-900/90 flex flex-col sm:flex-row items-center justify-between gap-4">
               <div className="flex flex-wrap items-center gap-4 text-xs font-medium">
-                <span
-                  className={`flex items-center gap-1.5 ${
-                    currentProgress.embed ? 'text-emerald-400' : 'text-slate-500'
-                  }`}
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>≥75% Material Engagement</span>
-                </span>
-
                 <span
                   className={`flex items-center gap-1.5 ${
                     currentProgress.quiz ? 'text-emerald-400' : 'text-slate-500'

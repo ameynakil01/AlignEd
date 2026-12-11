@@ -149,7 +149,7 @@ export default function RoadmapTimeline({ roadmap, onSelectMilestone, activeMile
                     <div className="flex flex-wrap items-center gap-3 pt-2 text-[11px] text-slate-400">
                       <span className="flex items-center gap-1.5 px-2 py-1 rounded bg-slate-800/80 border border-slate-700/60">
                         <Video className="w-3.5 h-3.5 text-indigo-400" />
-                        <span>Curated Embed (≥75% Watch)</span>
+                        <span>Curated Video & Docs</span>
                       </span>
                       <span className="flex items-center gap-1.5 px-2 py-1 rounded bg-slate-800/80 border border-slate-700/60">
                         <HelpCircle className="w-3.5 h-3.5 text-amber-400" />

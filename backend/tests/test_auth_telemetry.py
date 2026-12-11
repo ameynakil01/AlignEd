@@ -91,9 +91,28 @@ def test_auth_registration_and_login_flow():
         dash_state = get_user_dashboard_state(current_user=user, db=db)
         assert dash_state.user.email == "test_flow@aligned.test"
         assert dash_state.completion_percentage == 0.0
+        assert dash_state.has_active_roadmap is False
 
         # Clean up
         db.delete(user)
+        db.commit()
+
+        # 4. Register using email + password only (no full_name)
+        existing_min = db.query(User).filter(User.email == "alex.student@aligned.test").first()
+        if existing_min:
+            db.delete(existing_min)
+            db.commit()
+
+        min_reg = UserRegisterRequest(
+            email="alex.student@aligned.test",
+            password="StrongPassword123!"
+        )
+        min_resp = register_user(min_reg, db)
+        assert min_resp.access_token is not None
+        assert min_resp.user.full_name == "Alex Student"
+
+        min_user = db.query(User).filter(User.email == "alex.student@aligned.test").first()
+        db.delete(min_user)
         db.commit()
     finally:
         db.close()
@@ -158,45 +177,7 @@ def test_anti_cheat_video_heartbeat_and_quiz_lock():
         db.commit()
         db.refresh(milestone)
 
-        # 1. Attempting to submit quiz before watching video should raise HTTP 403 Forbidden
-        sub = QuizSubmission(
-            quiz_id="quiz-docker",
-            milestone_id="ms-docker-pow",
-            answers={1: 1, 2: 1, 3: 1},
-            time_spent_seconds=60
-        )
-        with pytest.raises(HTTPException) as exc_info:
-            submit_quiz(submission=sub, current_user=test_user, db=db)
-        assert exc_info.value.status_code == 403
-
-        # 2. Dispatch partial video heartbeat (< 75%)
-        hb1 = VideoHeartbeatRequest(
-            milestone_id="ms-docker-pow",
-            interval=[0.0, 30.0],
-            total_duration=100.0
-        )
-        resp1 = video_heartbeat(req=hb1, current_user=test_user, db=db)
-        assert resp1.watch_percentage == 30.0
-        assert resp1.quiz_unlocked is False
-
-        # 3. Dispatch second heartbeat satisfying >= 75% threshold
-        hb2 = VideoHeartbeatRequest(
-            milestone_id="ms-docker-pow",
-            interval=[30.0, 60.0],
-            total_duration=100.0
-        )
-        video_heartbeat(req=hb2, current_user=test_user, db=db)
-        hb3 = VideoHeartbeatRequest(
-            milestone_id="ms-docker-pow",
-            interval=[60.0, 80.0],
-            total_duration=100.0
-        )
-        resp3 = video_heartbeat(req=hb3, current_user=test_user, db=db)
-        assert resp3.watch_percentage == 80.0
-        assert resp3.quiz_unlocked is True
-        assert resp3.video_verified is True
-
-        # 4. Now quiz submission succeeds without 403 error
+        # 1. Submitting quiz succeeds immediately without requiring 75% video watch threshold
         sub_allowed = QuizSubmission(
             quiz_id="quiz-docker",
             milestone_id="ms-docker-pow",
@@ -206,6 +187,15 @@ def test_anti_cheat_video_heartbeat_and_quiz_lock():
         res_allowed = submit_quiz(submission=sub_allowed, current_user=test_user, db=db)
         assert res_allowed.passed is True
         assert res_allowed.percentage == 100.0
+
+        # 2. Telemetry heartbeat tracking remains functional if called
+        hb1 = VideoHeartbeatRequest(
+            milestone_id="ms-docker-pow",
+            interval=[0.0, 30.0],
+            total_duration=100.0
+        )
+        resp1 = video_heartbeat(req=hb1, current_user=test_user, db=db)
+        assert resp1.watch_percentage == 30.0
 
         # Clean up
         db.delete(test_user)

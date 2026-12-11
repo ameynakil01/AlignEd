@@ -57,16 +57,26 @@ export function AuthProvider({ children }) {
   const login = async (credentials) => {
     const res = await loginUser(credentials);
     setToken(res.access_token);
-    setUser(res.user);
-    await refreshDashboardState();
+    const state = await getDashboardState();
+    if (state) {
+      setDashboardState(state);
+      setUser(state.user);
+    } else {
+      setUser(res.user);
+    }
     return res;
   };
 
   const register = async (userData) => {
     const res = await registerUser(userData);
     setToken(res.access_token);
-    setUser(res.user);
-    await refreshDashboardState();
+    const state = await getDashboardState();
+    if (state) {
+      setDashboardState(state);
+      setUser(state.user);
+    } else {
+      setUser(res.user);
+    }
     return res;
   };
 

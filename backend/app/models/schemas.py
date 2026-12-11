@@ -189,7 +189,7 @@ class SandboxEvaluationResult(BaseModel):
 
 
 class UserRegisterRequest(BaseModel):
-    full_name: str
+    full_name: Optional[str] = None
     email: str
     password: str
     target_role: Optional[str] = "backend-python-engineer"
@@ -234,6 +234,7 @@ class DashboardStateResponse(BaseModel):
     user: UserProfile
     has_active_roadmap: bool
     roadmap: Optional[Dict[str, Any]] = None
+    gap_analysis: Optional[Dict[str, Any]] = None
     milestones: List[Dict[str, Any]] = Field(default_factory=list)
     completion_percentage: float = 0.0
 

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Play, CheckCircle2, XCircle, RotateCcw, ShieldCheck, Terminal, Eye, Code, HelpCircle } from 'lucide-react';
 import { evaluateSandbox } from '../services/api';
 
-export default function CodeSandbox({ challenge, onSandboxComplete, isCompleted, isEngagementComplete }) {
+export default function CodeSandbox({ challenge, onSandboxComplete, isCompleted, isEngagementComplete, milestoneId }) {
   const [code, setCode] = useState(challenge?.starter_code || '');
   const [isRunning, setIsRunning] = useState(false);
   const [evaluationResult, setEvaluationResult] = useState(null);
@@ -72,7 +72,8 @@ export default function CodeSandbox({ challenge, onSandboxComplete, isCompleted,
         challenge.challenge_id,
         code,
         challenge.language || 'javascript',
-        challenge.title
+        challenge.title,
+        milestoneId
       );
 
       setEvaluationResult(result);
@@ -97,20 +98,6 @@ export default function CodeSandbox({ challenge, onSandboxComplete, isCompleted,
       setIsRunning(false);
     }
   };
-
-  if (!isEngagementComplete) {
-    return (
-      <div className="p-8 text-center rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
-        <div className="w-12 h-12 mx-auto rounded-2xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center">
-          <Code className="w-6 h-6" />
-        </div>
-        <h4 className="text-base font-semibold text-white">Interactive Sandbox Locked</h4>
-        <p className="text-xs text-slate-400 max-w-md mx-auto">
-          Please complete at least 75% of the video/reading material to unlock this hands-on coding verification challenge.
-        </p>
-      </div>
-    );
-  }
 
   if (!challenge) {
     return <div className="p-4 text-xs text-slate-400">No challenge loaded.</div>;
