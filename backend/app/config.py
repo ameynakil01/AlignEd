@@ -14,9 +14,8 @@ class Settings(BaseSettings):
     APP_VERSION: str = "1.0.0"
     APP_DEBUG: bool = True
     
-    # Database persistence (normalize postgres:// -> postgresql:// for SQLAlchemy 2.x)
-    _raw_db_url: str = os.getenv("DATABASE_URL", f"sqlite:///{(BASE_DIR.parent / 'aligned.db').as_posix()}")
-    DATABASE_URL: str = _raw_db_url.replace("postgres://", "postgresql://", 1) if _raw_db_url.startswith("postgres://") else _raw_db_url
+    # Database persistence
+    DATABASE_URL: str = os.getenv("DATABASE_URL", f"sqlite:///{(BASE_DIR.parent / 'aligned.db').as_posix()}")
     
     # JWT Authentication
     JWT_SECRET: str = os.getenv("JWT_SECRET", "aligned-super-secret-jwt-key-2026-production")
@@ -28,8 +27,6 @@ class Settings(BaseSettings):
     GEMINI_MODEL: str = "gemini-3.8-flash"
     FALLBACK_GEMINI_MODEL: str = "gemini-1.5-flash"
     EMBEDDING_MODEL_NAME: str = "all-MiniLM-L6-v2"
-    _default_local_embeddings: str = "false" if os.getenv("RENDER") else "true"
-    USE_LOCAL_EMBEDDINGS: bool = os.getenv("USE_LOCAL_EMBEDDINGS", _default_local_embeddings).lower() in ("1", "true", "yes")
     SPACY_MODEL_NAME: str = "en_core_web_sm"
     
     # Gap Engine settings

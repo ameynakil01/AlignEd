@@ -3,9 +3,7 @@
  * Connects to FastAPI backend (/api/v1) with JWT authentication and video anti-cheat telemetry
  */
 
-const API_BASE = import.meta.env.VITE_API_URL
-  ? `${import.meta.env.VITE_API_URL.replace(/\/+$/, '')}/api/v1`
-  : '/api/v1';
+const API_BASE = '/api/v1';
 
 export function getAuthToken() {
   return localStorage.getItem('aligned_token') || null;

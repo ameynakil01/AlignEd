@@ -122,11 +122,7 @@ class SkillExtractor:
         """Lazy load or initialize spaCy NLP pipeline with EntityRuler."""
         if cls._nlp is None:
             try:
-                # Only tokenization + EntityRuler are needed; disable heavy NLP pipes to save RAM
-                cls._nlp = spacy.load(
-                    settings.SPACY_MODEL_NAME,
-                    disable=["tok2vec", "tagger", "parser", "attribute_ruler", "lemmatizer", "ner"]
-                )
+                cls._nlp = spacy.load(settings.SPACY_MODEL_NAME)
             except Exception:
                 # Fallback to blank English model if package not found
                 cls._nlp = spacy.blank("en")
